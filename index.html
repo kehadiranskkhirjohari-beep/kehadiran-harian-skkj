@@ -16,7 +16,6 @@
   <script type="text/babel">
     const { useState, useEffect, useMemo } = React;
 
-    // URL WEB APP SEKOLAH KAWAN CIKGU
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbzdx64rHxMUME9LYIoUiJCRzXi9V6i5JLq1mPQNJpCdCzJU_6w15CTATQaDXcYeR9Xljg/exec';
 
     function App() {
@@ -29,6 +28,7 @@
       const [currentDate, setCurrentDate] = useState(getTodayMalaysia());
       const [studentsData, setStudentsData] = useState({});
       const [attendanceData, setAttendanceData] = useState({});
+      const [monthlyStats, setMonthlyStats] = useState({});
       const [isLoading, setIsLoading] = useState(true);
       const [isSubmitting, setIsSubmitting] = useState(false);
       const [currentView, setCurrentView] = useState('dashboard');
@@ -36,29 +36,9 @@
       const [formSelectedNames, setFormSelectedNames] = useState([]);
       const [formError, setFormError] = useState('');
 
-      const formatDateDisplay = (dateString) => {
-        if (!dateString) return '';
-        const [year, month, day] = dateString.split('-');
-        return `${day}-${month}-${year}`;
-      };
-
-      const getDisplayDateText = (dateString) => {
-        if (!dateString) return '';
-        const [year, month, day] = dateString.split('-');
-        return `${day}/${month}/${year}`;
-      };
-
-      const normalizeDate = (str) => {
-        if (!str) return '';
-        const cleanStr = str.replace(/\//g, '-').trim();
-        const parts = cleanStr.split('-');
-        if (parts.length !== 3) return '';
-        const d = parts[0].padStart(2, '0');
-        const m = parts[1].padStart(2, '0');
-        let y = parts[2];
-        if (y.length === 2) y = "20" + y;
-        return `${y}-${m}-${d}`;
-      };
+      // State untuk dropdown bulan
+      const [selectedMonth, setSelectedMonth] = useState((new Date().getMonth() + 1).toString());
+      const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
 
       const fetchAllData = async () => {
         setIsLoading(true);
@@ -73,18 +53,18 @@
           if (attendanceRes.status === 'success') {
             const mapped = {};
             attendanceRes.data.forEach(rec => {
-              const isoDate = normalizeDate(rec.tarikh);
+              const d = new Date(rec.tarikh);
+              const isoDate = d.toISOString().split('T')[0];
               const kelasKey = rec.kelas.trim();
-              if (isoDate) {
-                if (!mapped[isoDate]) mapped[isoDate] = {};
-                mapped[isoDate][kelasKey] = {
-                  status: 'Selesai',
-                  bilTakHadir: parseInt(rec.bilTakHadir),
-                  namaTakHadir: (rec.namaTakHadir[0] === 'Hadir Semua' || !rec.namaTakHadir[0]) ? [] : rec.namaTakHadir
-                };
-              }
+              if (!mapped[isoDate]) mapped[isoDate] = {};
+              mapped[isoDate][kelasKey] = {
+                status: 'Selesai',
+                bilTakHadir: parseInt(rec.bilTakHadir),
+                namaTakHadir: (rec.namaTakHadir[0] === 'Hadir Semua' || !rec.namaTakHadir[0]) ? [] : rec.namaTakHadir
+              };
             });
             setAttendanceData(mapped);
+            setMonthlyStats(attendanceRes.monthly || {});
           }
         } catch (err) { console.error(err); }
         finally { setIsLoading(false); }
@@ -102,203 +82,165 @@
         return { sub, totalC: Object.keys(studentsData).length, totalS, absent, pct: totalS > 0 ? (((totalS - absent) / totalS) * 100).toFixed(1) : 0 };
       }, [attendanceData, currentDate, studentsData]);
 
+      // Ambil peratus bulanan dari data yang diproses GAS
+      const displayMonthlyPct = useMemo(() => {
+        const key = `${selectedMonth}/${selectedYear}`;
+        return monthlyStats[key] || "0.00";
+      }, [selectedMonth, selectedYear, monthlyStats]);
+
       const handleSubmit = async () => {
-        if (formSelectedNames.some(n => !n)) return setFormError('Sila pilih nama murid.');
-        
         setIsSubmitting(true);
         try {
-          await fetch(GAS_URL, { 
-            method: 'POST', 
-            body: JSON.stringify({ 
-              action: 'simpanKehadiran', 
-              payload: { 
-                tarikh: formatDateDisplay(currentDate), 
-                kelas: selectedClass.trim(), 
-                bilTakHadir: formSelectedNames.length, 
-                namaTakHadir: formSelectedNames 
-              }
-            }) 
-          });
-          await fetchAllData();
-          setCurrentView('dashboard');
+            const [year, month, day] = currentDate.split('-');
+            await fetch(GAS_URL, { 
+                method: 'POST', 
+                body: JSON.stringify({ 
+                action: 'simpanKehadiran', 
+                payload: { 
+                    tarikh: `${day}-${month}-${year}`, 
+                    kelas: selectedClass.trim(), 
+                    bilTakHadir: formSelectedNames.length, 
+                    namaTakHadir: formSelectedNames 
+                }
+                }) 
+            });
+            await fetchAllData();
+            setCurrentView('dashboard');
         } catch (e) { setFormError('Gagal simpan.'); }
         finally { setIsSubmitting(false); }
       };
 
-      const getAvailableOptions = (currentIndex) => {
-        const allStudents = studentsData[selectedClass] || [];
-        return allStudents.filter(student => {
-          if (formSelectedNames[currentIndex] === student) return true;
-          return !formSelectedNames.includes(student);
-        });
-      };
-
       if (isLoading) return (
         <div className="flex h-screen items-center justify-center flex-col gap-8 bg-white text-center p-6 animate-fade-in">
-            <img 
-              src="https://i.postimg.cc/fb8XsSZt/Chat-GPT-Image-May-11-2026-10-00-38-AM.png" 
-              className="w-48 h-48 md:w-60 md:h-60 object-contain animate-vibrate rounded-full shadow-lg" 
-              alt="Logo SK Khir Johari"
-            />
+            <img src="https://i.postimg.cc/fb8XsSZt/Chat-GPT-Image-May-11-2026-10-00-38-AM.png" className="w-48 h-48 md:w-60 md:h-60 object-contain animate-vibrate rounded-full shadow-lg" />
             <div className="px-4">
-                <p className="font-black text-slate-800 tracking-tight uppercase text-lg md:text-2xl max-w-md mx-auto">
-                    Unit HEM SK Khir Johari sedang menanti pengisian kehadiran
-                </p>
-                <p className="text-slate-400 text-xs mt-3 font-bold uppercase tracking-widest animate-pulse">Sila tunggu sebentar...</p>
+                <p className="font-black text-slate-800 uppercase text-lg md:text-2xl">Unit HEM SK Khir Johari sedang menanti pengisian kehadiran</p>
+                <p className="text-slate-400 text-xs mt-3 font-bold animate-pulse">MEMUAT DATA...</p>
             </div>
         </div>
       );
 
       if (isSubmitting) return (
         <div className="flex h-screen items-center justify-center flex-col gap-8 bg-white text-center p-6 animate-fade-in">
-            <img 
-              src="https://i.postimg.cc/fb8XsSZt/Chat-GPT-Image-May-11-2026-10-00-38-AM.png" 
-              className="w-48 h-48 md:w-60 md:h-60 object-contain animate-hop rounded-full shadow-lg" 
-              alt="Logo SK Khir Johari"
-            />
+            <img src="https://i.postimg.cc/fb8XsSZt/Chat-GPT-Image-May-11-2026-10-00-38-AM.png" className="w-48 h-48 md:w-60 md:h-60 object-contain animate-hop" />
             <div className="px-4">
-                <p className="font-black text-indigo-700 tracking-tight uppercase text-lg md:text-2xl leading-tight max-w-md mx-auto">
-                    Unit HEM SK Khir Johari mengucapkan terima kasih atas kerjasama anda.
-                </p>
-                <div className="mt-8 flex justify-center gap-2.5">
-                    <div className="w-3.5 h-3.5 bg-indigo-600 rounded-full animate-bounce" style={{animationDelay:'0s'}}></div>
-                    <div className="w-3.5 h-3.5 bg-indigo-600 rounded-full animate-bounce" style={{animationDelay:'0.1s'}}></div>
-                    <div className="w-3.5 h-3.5 bg-indigo-600 rounded-full animate-bounce" style={{animationDelay:'0.2s'}}></div>
-                </div>
+                <p className="font-black text-indigo-700 uppercase text-lg md:text-2xl">Unit HEM SK Khir Johari mengucapkan terima kasih atas kerjasama anda.</p>
             </div>
         </div>
       );
 
       return (
-        <div className="max-w-6xl mx-auto p-4 md:p-8 min-h-screen flex flex-col">
+        <div className="max-w-6xl mx-auto p-4 md:p-8 min-h-screen">
           {currentView === 'dashboard' ? (
-            <div className="space-y-6 flex-grow animate-fade-in">
-              <div className="bg-white p-6 rounded-2xl shadow-sm border flex flex-col md:flex-row items-center justify-between gap-6 border-slate-100">
+            <div className="space-y-6 animate-fade-in">
+              {/* Header */}
+              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex flex-col md:flex-row items-center justify-between gap-6">
                 <div className="flex items-center space-x-6">
-                  <img 
-                    src="https://i.postimg.cc/fb8XsSZt/Chat-GPT-Image-May-11-2026-10-00-38-AM.png" 
-                    className="w-24 h-24 md:w-36 md:h-36 object-contain" 
-                    alt="Logo SK Khir Johari"
-                  />
+                  <img src="https://i.postimg.cc/fb8XsSZt/Chat-GPT-Image-May-11-2026-10-00-38-AM.png" className="w-24 h-24 md:w-32 md:h-32 object-contain" />
                   <div>
-                    <h1 className="text-lg md:text-2xl font-black text-slate-800 uppercase leading-tight">Dashboard Kehadiran</h1>
-                    <p className="text-xs font-bold text-slate-400 tracking-widest uppercase mt-1">UNIT HEM SK KHIR JOHARI</p>
+                    <h1 className="text-lg md:text-2xl font-black text-slate-800 uppercase">Dashboard Kehadiran</h1>
+                    <p className="text-[10px] font-bold text-slate-400 tracking-widest uppercase">UNIT HEM SK KHIR JOHARI</p>
                   </div>
                 </div>
-                
-                <div className="bg-indigo-50 p-4 rounded-2xl border border-indigo-100 flex items-center gap-3 relative cursor-pointer hover:bg-indigo-100 transition-all group overflow-hidden shadow-sm">
-                    <i className="far fa-calendar-check text-indigo-600 text-xl group-hover:scale-110 transition-transform"></i>
-                    <span className="font-black text-indigo-800 text-lg tracking-wider">{getDisplayDateText(currentDate)}</span>
-                    <input 
-                      type="date" 
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
-                      value={currentDate} 
-                      onChange={e => setCurrentDate(e.target.value)} 
-                    />
+                <div className="bg-indigo-50 p-4 rounded-2xl border border-indigo-100 flex items-center gap-3 relative cursor-pointer group">
+                    <i className="far fa-calendar-check text-indigo-600"></i>
+                    <span className="font-black text-indigo-800 text-lg uppercase">{currentDate.split('-').reverse().join('/')}</span>
+                    <input type="date" className="absolute inset-0 opacity-0 cursor-pointer" value={currentDate} onChange={e => setCurrentDate(e.target.value)} />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm"><p className="text-[10px] text-slate-400 font-black uppercase mb-1">Status Pengisian</p><p className="text-xl font-black">{stats.sub} / {stats.totalC} <span className="text-xs font-normal">Kelas</span></p></div>
-                <div className="bg-rose-50 p-5 rounded-2xl border border-rose-100 shadow-sm"><p className="text-[10px] text-rose-600 font-black uppercase mb-1 tracking-tighter">Tidak Hadir</p><p className="text-xl font-black text-rose-700">{stats.absent} / {stats.totalS} <span className="text-[10px] font-normal uppercase">Murid</span></p></div>
-                <div className="bg-indigo-50 p-5 rounded-2xl border border-indigo-100 col-span-2 md:col-span-1 shadow-sm"><p className="text-[10px] text-indigo-600 font-black uppercase mb-1">% Kehadiran</p><p className="text-xl font-black text-indigo-700">{stats.pct}%</p></div>
+              {/* Stats Cards */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
+                    <p className="text-[10px] text-slate-400 font-black uppercase mb-1">Status Pengisian</p>
+                    <p className="text-xl font-black">{stats.sub} / {stats.totalC} <span className="text-xs font-normal">Kelas</span></p>
+                </div>
+                <div className="bg-rose-50 p-5 rounded-2xl border border-rose-100 shadow-sm">
+                    <p className="text-[10px] text-rose-600 font-black uppercase mb-1">Tidak Hadir</p>
+                    <p className="text-xl font-black text-rose-700">{stats.absent} <span className="text-xs font-normal">Murid</span></p>
+                </div>
+                <div className="bg-emerald-50 p-5 rounded-2xl border border-emerald-100 shadow-sm">
+                    <p className="text-[10px] text-emerald-600 font-black uppercase mb-1">% Kehadiran Harian</p>
+                    <p className="text-xl font-black text-emerald-700">{stats.pct}%</p>
+                </div>
+                {/* KOTAK BULANAN BARU */}
+                <div className="bg-indigo-600 p-5 rounded-2xl shadow-xl shadow-indigo-100 relative overflow-hidden group">
+                    <div className="relative z-10">
+                        <div className="flex justify-between items-start mb-1">
+                            <p className="text-[10px] text-indigo-200 font-black uppercase">% Kehadiran Bulanan</p>
+                            <select 
+                                value={selectedMonth} 
+                                onChange={e => setSelectedMonth(e.target.value)}
+                                className="bg-indigo-500 text-white text-[10px] font-bold rounded px-1 outline-none border-none"
+                            >
+                                <option value="1">JAN</option><option value="2">FEB</option><option value="3">MAC</option>
+                                <option value="4">APR</option><option value="5">MEI</option><option value="6">JUN</option>
+                                <option value="7">JUL</option><option value="8">OGOS</option><option value="9">SEPT</option>
+                                <option value="10">OKT</option><option value="11">NOV</option><option value="12">DIS</option>
+                            </select>
+                        </div>
+                        <p className="text-2xl font-black text-white">{displayMonthlyPct}%</p>
+                    </div>
+                    <i className="fas fa-chart-line absolute -bottom-2 -right-2 text-6xl text-indigo-500 opacity-30 group-hover:scale-110 transition-transform"></i>
+                </div>
               </div>
 
+              {/* Table */}
               <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-                <div className="p-5 border-b bg-slate-50/50 font-black text-slate-700 text-[10px] uppercase tracking-[0.2em]">Senarai Kelas Harian</div>
+                <div className="p-5 border-b bg-slate-50/50 font-black text-slate-700 text-[10px] uppercase tracking-widest">Senarai Kelas Harian</div>
                 <div className="overflow-x-auto">
                     <table className="w-full text-left">
-                    <thead className="hidden md:table-header-group bg-slate-50 text-[10px] uppercase text-slate-400 font-black">
-                        <tr><th className="p-5">Nama Kelas</th><th>Status</th><th>Bil</th><th>Nama Murid Tidak Hadir</th><th className="text-right p-5">Tindakan</th></tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-50">
-                        {Object.keys(studentsData).map(c => {
-                        const d = (attendanceData[currentDate] || {})[c.trim()];
-                        return (
-                            <tr key={c} className="hover:bg-slate-50/50 transition-colors flex flex-col md:table-row p-5 md:p-0">
-                            <td className="md:p-5 font-black text-slate-800 text-lg md:text-sm">{c}</td>
-                            <td className="py-2 md:py-0">{d ? <span className="text-emerald-600 font-black text-[10px] bg-emerald-50 px-2 py-1 rounded-full border border-emerald-100 uppercase">✓ SELESAI</span> : <span className="text-amber-500 font-black text-[10px] bg-amber-50 px-2 py-1 rounded-full border border-amber-100 uppercase">⏳ BELUM DIISI</span>}</td>
-                            <td className="font-black text-slate-700 py-1 md:py-0">{d ? d.bilTakHadir : '-'}</td>
-                            <td className="py-2 md:py-0">
-                                {d && d.bilTakHadir > 0 ? (
-                                    <div className="flex flex-wrap gap-1.5">{d.namaTakHadir.map((n, i) => <span key={i} className="bg-rose-50 text-rose-600 text-[10px] px-2 py-1 rounded-lg border border-rose-100 font-bold">{n}</span>)}</div>
-                                ) : d ? <span className="text-slate-300 text-xs italic">Hadir Semua</span> : '-'}
-                            </td>
-                            <td className="md:p-5 text-right pt-4 md:pt-0">
-                                <button 
-                                  onClick={() => { 
-                                    setSelectedClass(c); 
-                                    const existingData = (attendanceData[currentDate] || {})[c.trim()];
-                                    setFormSelectedNames(existingData && existingData.bilTakHadir > 0 ? [...existingData.namaTakHadir] : []);
-                                    setFormError(''); 
-                                    setCurrentView('form'); 
-                                  }} 
-                                  className={`w-full md:w-auto px-6 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all ${d ? 'bg-slate-100 text-slate-400' : 'bg-indigo-600 text-white shadow-xl shadow-indigo-100 hover:scale-105'}`}
-                                >
-                                  {d ? 'Kemaskini' : 'Isi Kehadiran'}
-                                </button>
-                            </td>
-                            </tr>
-                        );
-                        })}
-                    </tbody>
+                        <thead className="hidden md:table-header-group bg-slate-50 text-[10px] uppercase text-slate-400 font-black">
+                            <tr><th className="p-5">Nama Kelas</th><th>Status</th><th>Bil</th><th>Nama Murid Tidak Hadir</th><th className="text-right p-5">Tindakan</th></tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-50">
+                            {Object.keys(studentsData).map(c => {
+                                const d = (attendanceData[currentDate] || {})[c.trim()];
+                                return (
+                                    <tr key={c} className="hover:bg-slate-50/50 transition-colors flex flex-col md:table-row p-5 md:p-0">
+                                        <td className="md:p-5 font-black text-slate-800">{c}</td>
+                                        <td className="py-2 md:py-0">{d ? <span className="text-emerald-600 font-black text-[10px] bg-emerald-50 px-2 py-1 rounded-full border border-emerald-100">✓ SELESAI</span> : <span className="text-amber-500 font-black text-[10px] bg-amber-50 px-2 py-1 rounded-full border border-amber-100">⏳ BELUM</span>}</td>
+                                        <td className="font-black text-slate-700 py-1 md:py-0">{d ? d.bilTakHadir : '-'}</td>
+                                        <td className="py-2 md:py-0">
+                                            {d && d.bilTakHadir > 0 ? (
+                                                <div className="flex flex-wrap gap-1">{d.namaTakHadir.map((n, i) => <span key={i} className="bg-rose-50 text-rose-600 text-[10px] px-2 py-0.5 rounded border border-rose-100">{n}</span>)}</div>
+                                            ) : d ? <span className="text-slate-300 text-xs italic">Hadir Semua</span> : '-'}
+                                        </td>
+                                        <td className="md:p-5 text-right pt-4 md:pt-0">
+                                            <button onClick={() => { setSelectedClass(c); setFormSelectedNames((attendanceData[currentDate] || {})[c.trim()]?.namaTakHadir || []); setCurrentView('form'); }} className="w-full md:w-auto px-6 py-2 bg-indigo-600 text-white rounded-xl font-black text-[10px] uppercase tracking-widest hover:scale-105 transition-all">
+                                                {d ? 'Kemaskini' : 'Isi Hadir'}
+                                            </button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
                     </table>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="bg-white p-6 md:p-8 rounded-[2rem] border shadow-2xl max-w-lg mx-auto w-full my-auto animate-slide-up border-slate-100">
-              <button onClick={() => setCurrentView('dashboard')} className="flex items-center text-xs font-black text-slate-400 hover:text-indigo-600 uppercase mb-8 md:mb-10 tracking-[0.2em]"><i className="fas fa-arrow-left mr-2"></i> Kembali</button>
-              <h2 className="text-2xl md:text-3xl font-black mb-1 text-slate-800 uppercase tracking-tighter text-center">KELAS {selectedClass}</h2>
-              <p className="text-[10px] text-slate-400 mb-6 md:mb-8 font-bold uppercase tracking-widest border-b pb-4 md:pb-5 text-center">Unit HEM SK Khir Johari</p>
-              
-              <div className="space-y-6">
-                <div className="space-y-4 p-4 md:p-5 bg-slate-50 rounded-2xl border border-slate-100 shadow-inner overflow-hidden">
-                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 text-center">Senarai Murid Tidak Hadir:</p>
-                    
-                    {formSelectedNames.length === 0 ? (
-                        <div className="bg-emerald-50 border border-emerald-100 p-6 rounded-xl text-center">
-                            <p className="text-emerald-600 font-black text-sm uppercase tracking-widest"><i className="fas fa-check-circle mr-2"></i>HADIR SEMUA</p>
-                            <p className="text-emerald-500 text-[10px] mt-2 font-bold uppercase">Klik Hantar Laporan jika tiada murid yang tidak hadir</p>
-                        </div>
-                    ) : (
-                        formSelectedNames.map((name, i) => (
-                            <div key={i} className="flex gap-2 items-stretch animate-fade-in w-full">
-                                <select 
-                                    className="flex-1 min-w-0 p-3 md:p-4 bg-white border-2 border-slate-100 rounded-xl font-bold text-slate-700 text-xs md:text-sm shadow-sm outline-none focus:border-rose-400 cursor-pointer text-ellipsis overflow-hidden whitespace-nowrap" 
-                                    value={name} 
-                                    onChange={e => { const n = [...formSelectedNames]; n[i] = e.target.value; setFormSelectedNames(n); }}
-                                >
-                                    <option value="">-- PILIH NAMA MURID --</option>
-                                    {getAvailableOptions(i).map(s => <option key={s} value={s}>{s}</option>)}
-                                </select>
-                                <button 
-                                    onClick={() => { const n = [...formSelectedNames]; n.splice(i, 1); setFormSelectedNames(n); }} 
-                                    className="flex-shrink-0 bg-rose-50 text-rose-500 w-12 md:w-14 rounded-xl border-2 border-rose-100 flex items-center justify-center"
-                                >
-                                    <i className="fas fa-times text-lg"></i>
-                                </button>
-                            </div>
-                        ))
-                    )}
-
-                    {formSelectedNames.length < (studentsData[selectedClass]?.length || 0) && (
-                        <button onClick={() => setFormSelectedNames([...formSelectedNames, ''])} className="w-full py-4 mt-2 bg-indigo-50 border-2 border-dashed border-indigo-200 text-indigo-600 rounded-xl font-black uppercase tracking-widest text-[10px] flex items-center justify-center gap-2">
-                            <i className="fas fa-plus"></i> Tambah Murid
-                        </button>
-                    )}
-                </div>
-
-                {formError && <div className="bg-rose-50 p-4 rounded-2xl border border-rose-100 text-rose-600 text-[10px] font-black flex items-center gap-3 animate-bounce"><i className="fas fa-exclamation-circle text-lg"></i>{formError}</div>}
-                
-                <div className="pt-4 space-y-4">
-                    <button onClick={handleSubmit} className="w-full py-4 md:py-5 bg-indigo-600 text-white rounded-2xl font-black shadow-2xl shadow-indigo-200 uppercase tracking-widest text-xs md:text-sm" disabled={isSubmitting}>{isSubmitting ? 'MENYIMPAN...' : 'HANTAR LAPORAN'}</button>
-                    <button onClick={() => setCurrentView('dashboard')} className="w-full py-2 text-slate-300 text-[10px] font-black uppercase tracking-[0.4em] hover:text-rose-500 font-bold">Batal</button>
-                </div>
+            /* Form View (Kekal sama) */
+            <div className="bg-white p-8 rounded-[2rem] border shadow-2xl max-w-lg mx-auto animate-slide-up border-slate-100">
+              <button onClick={() => setCurrentView('dashboard')} className="font-black text-slate-400 hover:text-indigo-600 uppercase text-[10px] mb-8 flex items-center gap-2"> <i className="fas fa-arrow-left"></i> Kembali</button>
+              <h2 className="text-3xl font-black mb-1 text-slate-800 uppercase tracking-tighter text-center">KELAS {selectedClass}</h2>
+              <p className="text-[10px] text-slate-400 mb-8 font-bold uppercase tracking-widest text-center border-b pb-4">Unit HEM SK Khir Johari</p>
+              <div className="space-y-4">
+                {formSelectedNames.map((name, i) => (
+                    <div key={i} className="flex gap-2 animate-fade-in">
+                        <select className="flex-1 p-4 bg-slate-50 border-2 border-slate-100 rounded-xl font-bold text-slate-700 text-sm outline-none focus:border-indigo-400" value={name} onChange={e => { const n = [...formSelectedNames]; n[i] = e.target.value; setFormSelectedNames(n); }}>
+                            <option value="">-- PILIH NAMA --</option>
+                            {(studentsData[selectedClass] || []).filter(s => !formSelectedNames.includes(s) || s === name).map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                        <button onClick={() => { const n = [...formSelectedNames]; n.splice(i, 1); setFormSelectedNames(n); }} className="bg-rose-50 text-rose-500 w-12 rounded-xl border border-rose-100"><i className="fas fa-times"></i></button>
+                    </div>
+                ))}
+                <button onClick={() => setFormSelectedNames([...formSelectedNames, ''])} className="w-full py-4 bg-indigo-50 border-2 border-dashed border-indigo-200 text-indigo-600 rounded-xl font-black uppercase text-[10px]"> + Tambah Murid </button>
+                <button onClick={handleSubmit} className="w-full py-5 bg-indigo-600 text-white rounded-2xl font-black shadow-xl shadow-indigo-100 uppercase tracking-widest text-sm mt-6"> HANTAR LAPORAN </button>
               </div>
             </div>
           )}
-          <footer className="mt-16 text-center text-slate-300 text-[10px] uppercase border-t border-slate-100 pt-10 pb-12 font-bold tracking-[0.2em]">
+          <footer className="mt-16 text-center text-slate-300 text-[10px] font-bold uppercase tracking-widest pt-10 border-t border-slate-100">
             @HAK MILIK UNIT HEM SK KHIR JOHARI | MODERATOR: ACAP GARANG
           </footer>
         </div>
@@ -314,10 +256,10 @@
     .animate-vibrate { animation: vibrate 0.1s linear infinite; }
     @keyframes hop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-15px); } }
     .animate-hop { animation: hop 0.4s ease-in-out infinite; }
-    .animate-fade-in { animation: fadeIn 0.6s ease-out; }
+    .animate-fade-in { animation: fadeIn 0.5s ease-out; }
     .animate-slide-up { animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
     @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes slideUp { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </body>
 </html>
